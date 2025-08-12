@@ -1,0 +1,6 @@
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/CMakeFiles/mymath.dir
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/CMakeFiles/mCpp.dir
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/CMakeFiles/edit_cache.dir
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/CMakeFiles/rebuild_cache.dir
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/pybind11/CMakeFiles/edit_cache.dir
+/home/senthilkumarl/Documents/GitHub/mCpp/build/temp.linux-x86_64-3.10/mCpp/pybind11/CMakeFiles/rebuild_cache.dir

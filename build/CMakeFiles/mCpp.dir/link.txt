@@ -1,0 +1,1 @@
+/usr/bin/c++ -fPIC -flto -shared  -o mCpp.cpython-310-x86_64-linux-gnu.so CMakeFiles/mCpp.dir/src/binder.cpp.o  libmymath.a /usr/lib/x86_64-linux-gnu/libyaml-cpp.so.0.7.0 

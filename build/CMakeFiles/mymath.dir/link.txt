@@ -1,0 +1,2 @@
+/usr/bin/ar qc libmymath.a CMakeFiles/mymath.dir/src/mymath.cpp.o CMakeFiles/mymath.dir/src/MapPolygon.cpp.o CMakeFiles/mymath.dir/src/utils.cpp.o CMakeFiles/mymath.dir/src/algorithms.cpp.o CMakeFiles/mymath.dir/src/EnergyCalculator.cpp.o CMakeFiles/mymath.dir/src/ShortestPathCalculator.cpp.o CMakeFiles/mymath.dir/src/mstsp_solver/TargetSet.cpp.o CMakeFiles/mymath.dir/src/mstsp_solver/MstspSolver.cpp.o
+/usr/bin/ranlib libmymath.a

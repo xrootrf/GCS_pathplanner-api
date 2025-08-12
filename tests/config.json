@@ -1,0 +1,11 @@
+{
+
+    "base_lat":11.12536,
+    "base_lon":78.459538,
+   "redis_ch":"ax23489",
+    "redis_ch1":"ax23489_1",
+    "redis_host":"127.0.0.1",
+    "redis_port":6379,
+    "redis_pass":"",
+    "redis_cloud":1
+}

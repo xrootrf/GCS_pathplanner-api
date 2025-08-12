@@ -1,0 +1,15 @@
+Metadata-Version: 2.1
+Name: mCpp
+Version: 0.0.1
+Summary: mCpp
+Home-page: UNKNOWN
+Author: Senhilkumar Lakshmanan
+Author-email: senthilkumarlak.dml14@iiitb.net
+License: UNKNOWN
+Platform: UNKNOWN
+Requires-Python: >=3.7
+Provides-Extra: test
+License-File: LICENSE
+
+UNKNOWN
+

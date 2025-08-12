@@ -1,0 +1,1774 @@
+"""
+***************************************************************************
+Title:        mup_fastapi
+Author:       Senthilkumar Lakshmanan
+Date:         14-05-2025
+Description:  Brief description of mup_fastapi
+Copyright     (C) 2025, Senthilkumar Lakshmanan
+Version:      1.0
+Last Updated: 14-05-2025
+***************************************************************************
+"""
+
+__author__ = 'Senthilkumar Lakshmanan'
+__date__ = '14-05-2025'
+__copyright__ = '(C) 2025, Senthilkumar Lakshmanan'
+
+
+from flask import Flask
+from flask import request, jsonify
+from flask_cors import CORS
+import json
+from flask import Response
+# from multi_drone_lib_util import *
+import time
+import numpy as np
+import matplotlib.pyplot as plt
+import random
+import numpy as np
+import matplotlib.pyplot as plt
+import random
+import math
+import os
+import sys
+from enum import IntEnum
+# from grid_map_lib import GridMap
+import numpy as np
+import seaborn as sns
+import json
+import geojson
+import random
+from multi_drone_lib_util import *
+from pathCalclib import *
+from airport_path import *
+import geopandas as gpd
+from subprocess import PIPE, Popen
+import mCpp as e
+
+from poly_split_lib import *
+
+from datetime import datetime
+import csv
+
+import socket
+
+
+target_dir = "/home/senthilkumarl/workspace/grid_planner/EnergyAwareMCPP/build"
+
+
+
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+
+UDP_IP = "127.0.0.1"  # IP address of the receiver
+UDP_PORT = 5005       # Port number the receiver is listening on
+
+def send_list2udp(data):
+
+    for l in data:
+        # Create a UDP socket
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # Send the message
+        sock.sendto(l.encode(), (UDP_IP, UDP_PORT))
+        # Close the socket
+        sock.close()
+
+def send_str2udp(data):
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Send the message
+    sock.sendto(data.encode(), (UDP_IP, UDP_PORT))
+    # Close the socket
+    sock.close()
+
+def IsInsidePoly(pt, poly):
+    polygon = []
+    for p1, p2 in poly:
+        polygon.append(p1)
+        polygon.append(p2)
+
+    x, y = pt
+    return pointinpolygon(x, y, polygon)
+def IsNfzInside(nfz, poly):
+    inside = True
+    for pt in nfz:
+        inside = inside and IsInsidePoly(pt, poly)
+    return inside
+
+def get_poly_nfz(polys, nfzs):
+    plnf = {}
+    for i, ply in enumerate(polys):
+        # draw_poly(ply)
+        plnf[str(i)] = []
+
+        for nfz in nfzs:
+            if IsNfzInside(nfz, ply):
+                plnf[str(i)].append(nfz)
+                # draw_poly(nfz, "r")
+    return plnf
+
+def get_extrnl_poly(nfzs, polys):
+    nfz_extrn = []
+    for nfz in nfzs:
+        isAnyPLy = True
+        for ply in polys:
+            if IsNfzInside(nfz, ply):
+                isAnyPLy = isAnyPLy and False
+        if isAnyPLy:
+            nfz_extrn.append(nfz)
+    return nfz_extrn
+def get_nfz_of_poly(ply, nfzs):
+
+    ply_nfzs = []
+
+    for nfz in nfzs:
+        if IsNfzInside(nfz, ply):
+            ply_nfzs.append(nfz)
+            # draw_poly(nfz, "r")
+    return ply_nfzs
+
+
+def inv_paths(paths):
+    return [inv_pts(pth) for pth in paths]
+
+def get_list_from_csv(file_path):
+  param = []
+  with open(file_path, mode ='r')as file:
+    csvFile = csv.reader(file)
+    for lines_str in csvFile:
+      lines = [float(ln) for ln in lines_str]
+      param.append(lines)
+  return param
+
+
+sw = 23.5
+sh = 15.6
+wt = 4912
+ht = 3264
+f1 = 18
+
+h = 100
+overlap = 0.2
+
+
+def write_config(bs_list):
+    no_drones = len(bs_list)
+    bs = bs_list[0]
+    config = f"""
+    # Confuguration for the battery model
+    battery_model:
+    \t cell_capacity: 5 # [Ah]
+    \t number_of_cells: 4
+
+    \t d0: 0.99876
+    \t d1: -0.0020
+    \t d2: -5.2484e-05
+    \t d3: 1.2230e-07
+
+    best_speed_model:
+    \t c0: 0.041546
+    \t c1: 0.041122
+    \t c2: 0.00053292
+
+    # Drone characteristics
+    drone_mass: 3.2 # [kg]
+    drone_area: 0.07 # [m^2]
+    average_acceleration: 2 # [m/s^2]
+    propeller_radius: 0.19 # [m]
+    number_of_propellers: 4
+
+    # Algorithm tuning
+    allowed_path_deviation: 0.2 # [m]
+    number_of_rotations: 5 # Number of initial rotations to try. The time complexity increases linearly with this term
+
+    points_in_lat_lon: true
+
+    # These values are used only if the points_in_lat_lon is set to true
+    latitude_origin: {bs[0]}
+    longitude_origin: {bs[1]}
+
+    fly_zone_filename: "poly.csv"
+    #no_fly_zones_filenames: []
+
+    output_paths_location: "./"
+
+    # Minimum number of paths to generate
+    number_of_drones: {no_drones}
+
+    # Sweeping step in meters
+    sweeping_step: 4
+
+    # 0 for Trapezoidal decomposition
+    # 1 for Boustrophedon decomposition
+    # 2 for Boustrophedon decomposition with convex polygons
+    decomposition_method: 1
+
+    # Min number of sub polygons per one UAV used.
+    # If a smaller number is generated by the decomposition method, large sub polygons are divided into smaller ones
+    min_sub_polygons_per_uav: 0
+
+    # Start and end position of each UAV. If points_in_lat_lon is defined, x and y are latitude and longitude
+    start_x: {bs[0]}
+    start_y: {bs[1]}
+
+    # Parameters affecting algorithm performance and completion time
+    rotations_per_cell: 5
+    no_improvement_cycles_before_stop: 1000
+
+    # Maximum energy os a single path [Wh]
+    max_single_path_energy: 5000000000
+
+
+
+    """
+
+    with open("test_config.yaml", "w") as f:
+        f.write(config)
+
+def pt_inv(p1):
+    x1, y1 = p1
+    return (y1, x1)
+
+def inv_pts(pts):
+    tmp = []
+    for pt in pts:
+        xx, yy = pt
+        tmp.append([yy, xx])
+    return tmp
+def write2csv(ply, file_name):
+    poly_inv = inv_pts(ply)
+
+    lines = []
+    for pl in poly_inv:
+        # print(f"{pl[0]}, {pl[1]}")
+        lines.append(f"{pl[0]}, {pl[1]}\n")
+
+    with open(file_name, 'w') as f:
+        f.writelines(lines)
+
+
+def get_nearPath(path_n, bs):
+    """
+    path: lat, lon
+    bs: lat lon
+    """
+    
+    if not(len(path_n) == len(bs)):
+        print(f"no.path = {len(path_n)}, no.bs = {len(bs)}")
+        if len(path_n) > len(bs):
+            return None
+        else:
+            bs = bs[:len(path_n)]
+
+    j_ist = list(range(len(bs)))
+    j_opt_lst = []
+    for i in range(len(path_n)):
+        dm_lst = []
+        p1 = path_n[i][1]
+        p2 = path_n[i][-1]
+        for j in j_ist:
+            
+
+            d1 = get_dist(pt_inv(bs[j]), pt_inv(p1))
+            d2 = get_dist(pt_inv(bs[j]), pt_inv(p2))
+
+            dm = min(d1, d2)
+            dm_lst.append(dm)
+            # print(i, dm)
+
+        dm_array = np.array(dm_lst)
+        d_opt = np.argmin(dm_array)
+        j_opt = j_ist[d_opt]
+        j_opt_lst.append(j_opt)
+        # print(j_opt)
+        j_ist.remove(j_opt)
+
+        b1 = path_n[j_opt]
+
+    return j_opt_lst 
+
+def get_path_for_poly_wraper1(poly, nfzs, bs, dtt, isLaunch = True, isCorner = False):
+
+
+    # isCorner = False
+    
+    if isLaunch:
+        isCorner = True
+
+    target_dir = "."
+    lons, lats = zip(*poly)
+    write2csv(poly, os.path.join(target_dir, f"poly.csv"))
+    print(f"bs:{bs}")
+    start_y, start_x = bs[0]
+
+    # target_dir = "/home/senthilkumarl/workspace/grid_planner/EnergyAwareMCPP/build"
+    no_fly_paths = []
+    for i, nfz in enumerate(nfzs):
+        path = os.path.join(target_dir, f"no_fly_zone_{i}.csv")
+        write2csv(nfz, path)
+        no_fly_paths.append(path)
+
+    nfz_size = len(no_fly_paths)
+
+    NUM_DRONES = len(bs)
+    sweeping_step = dtt
+
+    poly_array = np.array(poly)
+    bs_array = np.array(bs)
+
+    # poly_array -> [(long, lat),.....]
+    # start_x ->> lat, start_y ->> long
+    # All no fly files in "lat, long"
+
+    print(f"----->>> {sweeping_step}")
+
+    path_array = e.mCpp(NUM_DRONES,sweeping_step,  poly_array, start_x, start_y, "./config.yaml", no_fly_paths)
+
+    lst = path_array.tolist()
+
+    inx = []
+    xx = list(zip(*lst))[0]
+    for i, x in enumerate(xx):
+        if x == 0.0:
+            inx.append(i)
+
+    paths = []
+    for i in range(len(inx)-1):
+        paths.append(lst[inx[i]+1:inx[i+1]])
+
+    paths.append(lst[inx[-1]+1:])
+
+
+
+
+
+
+
+    # paths = []
+    for i in range(NUM_DRONES):
+        fpath_i = os.path.join(target_dir, f"path_{i}.csv")
+        if os.path.exists(fpath_i):
+            print("path file exists")
+        else:
+            print("Path creation failed in wraper")
+            # return [], None
+
+
+        # path = get_list_from_csv(fpath_i)
+    paths_f = []
+    for path in paths:
+        if not isLaunch:
+            if isCorner:
+                paths_f.append(path[1:-1])
+            else:
+                print("corner removed")
+                paths_f.append(path[2:-2])
+        else:
+            if isCorner:
+                paths_f.append(path[1:-1])
+            else:
+
+                paths_f.append(path)
+
+
+    if isLaunch:
+        path_n = [inv_pts(pth) for pth in paths]
+        return path_n, None
+
+    path_n = [pth for pth in paths_f]
+
+    # print('path inp:::', path_n[0][0])
+
+    
+
+    return paths_f
+
+
+
+
+def get_path_rgn_cpp(rgn,  angle, c, dtt, lpt, nfz_ply = []):
+    # print(f"---------------dtt= {dtt}---------")
+
+    isCpp = True
+
+    
+
+    # path_array = e.Cpp(dtt,  np.array(rgn), lpt[0], lpt[1], angle, c, "./config.yaml", no_fly_paths)
+    plst = []
+    if (len(nfz_ply) == 0) or isCpp:
+
+        path_array = e.Cpp_nfz(dtt,  np.array(rgn), lpt[0], lpt[1], angle, c, [])
+        
+
+
+
+        # print(path_array)
+
+        plst = path_array.tolist()
+        plst.append([lpt[1], lpt[0]])
+
+    else:
+
+        path_f = get_path_for_poly_wraper1(rgn, nfz_ply, [lpt], dtt, False, False)
+        # print(path_f)
+        plst = path_f[0]
+
+        
+
+    # print(plst)
+
+
+
+    return inv_pts(plst), dist_est(inv_pts(plst)).sum()
+
+
+def get_nearest_pt_in_poly(point1, region_tmp):
+    """Get the nearest point from the point1 to the region
+        point1: long, lat
+        region_tmp : long, lat
+    """
+    ds = []
+    for point2 in region_tmp:
+
+    #     point2 = region[k+1]
+
+        d = distance_est(point1, point2)
+
+        ds.append(d)
+    ds = np.array(ds)   
+
+
+    inx = np.argmin(ds)
+    return region_tmp[inx]
+
+
+
+
+def get_optimal_Cpp(poly, bs1, dtt):
+    pds = []
+    all_angles = list(range(0,180,20))
+    paths_k = []
+    turns_k = []
+    obj_fun = []
+
+    w1, w2 = 1, 1
+    c = 0
+    for angle in all_angles:
+        
+        try:
+            path_k, pd = get_path_rgn_cpp(poly, angle, True, dtt, bs1)
+            turn_k = get_line_turn(path_k)
+
+            obj_fun_k = w1*pd + w2*turn_k
+
+            # print(angle, pd)
+            pds.append(pd)
+            paths_k.append(path_k)
+            turns_k.append(turn_k)
+            obj_fun.append(obj_fun_k)
+        except:
+            # print(f'Err at cc = {cc}, angle = {angle}')
+            pds.append(1e11)
+            paths_k.append(None)
+            continue
+    pds_arr = np.array(pds)
+    turns_arr = np.array(turns_k)
+    obj_fun_arr = np.array(obj_fun)
+
+
+    i = np.argmin(pds_arr)
+    j = np.argmin(turns_arr)
+
+    k = np.argmin(obj_fun_arr)
+    opt_inx = k
+    angle_opt = all_angles[opt_inx]
+    # print(f"Optimal angle={angle_opt}")
+
+    # path_c =
+    # for c in [0,1]:
+
+
+
+    path_opt = paths_k[opt_inx]
+    dist_opt = pds_arr[opt_inx]
+
+    return path_opt, dist_opt
+
+
+
+
+
+def path_plan_multi_3(poly_n, nfzs, angle, distalng, ccs, drone_home_pos, incDist):
+
+    isProfiling = False
+    if isProfiling:
+        start = datetime.now()
+
+    flightlines_all = []
+    paths = []
+
+    polygons = []
+
+    for poly in poly_n:
+
+        polygon = get_polygon(poly)
+        polygons.append(polygon)
+  
+       
+    bases = []
+    bases.append(drone_home_pos)
+    # print("Ploygon...")
+
+    i = 0
+    for rgn in poly_n:
+        cc = ccs[i]
+
+        nfz_ply = get_nfz_of_poly(rgn, nfzs)
+
+        path, pd = get_path_rgn_cpp(rgn,  angle, cc, distalng, drone_home_pos, nfz_ply)
+        path = path[1:-1]
+        paths.append(path)
+
+        bases.append(path[-1])
+
+        i = i+1
+
+
+
+    full_path = []
+    for path in paths:
+        full_path = full_path + path
+
+    full_path = [bases[0]] + full_path + [bases[0]]
+
+
+
+    bases_cn = []
+    for path in paths:
+        bases_cn.append([path[0],path[-1]])
+    route, _ = full_path_bases_cn(angle, 0, distalng, polygon, bases_cn,  plt_en = False)
+
+
+
+    all_paths_arranged = []
+    dummy = paths.copy()
+    for r in route:
+
+        for i, path in enumerate(dummy):
+
+            d = get_dist(path[0], r)
+
+            if d < 1e-7:
+
+                all_paths_arranged = all_paths_arranged + path
+                dummy.pop(i)
+
+            d = get_dist(path[-1], r)
+
+            if d < 1e-7:
+
+                all_paths_arranged = all_paths_arranged + path[::-1]
+                dummy.pop(i)
+    if isProfiling:
+        print(f"The total time in path_plan_multi_3 = {(datetime.now() - start).total_seconds()}")
+
+
+    return inv_pts([bases[0]]) + all_paths_arranged + inv_pts([bases[0]])
+    
+def path_plan_multi_opt_ent_3(poly_n, nfzs, angle, distalng, drone_home_pos, NUM_REGIONS, incDist):
+    isProfiling = True
+    if isProfiling:
+        start = datetime.now()
+    cc_lst = list(itertools.product([0, 1], repeat=NUM_REGIONS))
+    # print(cc_lst)
+    # print("path_plan_multi_opt_ent_2 called")
+    polygons = []
+
+    for poly in poly_n:
+
+        polygon = get_polygon(poly)
+        polygons.append(polygon)
+
+
+    
+    pds_c = []
+    paths_c = []
+    for cc in cc_lst:
+        path_c = path_plan_multi_3(poly_n, nfzs, angle, distalng,cc,  drone_home_pos, incDist)
+        # print(cc,len(path_c), angle)
+        dt_c = sum(dist_est(path_c))
+        # print(dt_c)
+        pds_c.append(dt_c)
+        paths_c.append(path_c)
+    pds_arr = np.array(pds_c)
+    i = np.argmin(pds_arr)
+    # print(len(paths_c),i)
+    if isProfiling:
+        print(f"The total time in path_plan_multi_opt_ent_3 = {(datetime.now() - start).total_seconds()}")
+    return paths_c[i], pds_c[i]
+
+
+
+def get_path_for_split_poly_wraper(poly, nfzs, bs_list1, dtt, MAX_DRONES, th_dist):
+
+    dtt = 3
+    # force_param = False
+    # MAX_DRONES = 10#len(bs_list)
+
+    # th_dist = 2000
+
+    print(f"dtt = {dtt}, MAX_DRONES = {MAX_DRONES}, th_dist = {th_dist}")
+
+    # print(f"poly = {poly}, bs_list1 = {bs_list1}")
+
+    env = get_envelope(poly)
+    x1, x2, y1, y2 = env
+    lat = y1#12.506241332885836
+    lon = x1#77.72919710343342
+    p1 = (x1, y1)
+    p2 = (x2, y2)
+
+    cs = get_dist(p1, p2)
+
+
+    if dtt > cs/2:
+        print("dtt is very large")
+
+    NUM_DRONES = 1
+    final_rgns = []
+    all_dist = []
+
+
+    # bs = (y1, x1)
+
+    bs1 = bs_list1[0]
+
+
+    path_n = []
+    print(f"NUM_DRONES = {NUM_DRONES}")
+
+    path_0, dist0 = get_optimal_Cpp(poly, bs_list1[0], dtt)
+
+    if len(nfzs)>0:
+
+        print("Apply nfzs")
+
+        path_0 = get_nfz_all(nfzs, inv_pts(path_0), dt1=30, dt2=30)
+        # path_0 = get_nfz_all(nfzs, path_0, dt1=30, dt2=30)
+    else:
+        print("no nfz")
+        path_0 = path_0
+
+    final_rgns.append(inv_pts(poly))
+    all_dist.append(dist0)
+    print(f"NUM_DRONES = {NUM_DRONES}, Min Distance = {dist0}")
+
+    opt_path = []
+
+    msg = "None"
+    print(f"dist0 = {dist0}, th_dist = {th_dist}")
+    if dist0 > th_dist:
+        NUM_DRONES = 2
+        # print(f"dist0 = {dist0} ")
+        # print(f"NUM_DRONES = {NUM_DRONES}")
+
+
+        IsExit = True
+
+
+        for kk in range(MAX_DRONES-1):
+            msg = "None"
+
+            try:
+
+                final_rgns = area_split(poly, NUM_DRONES, dt=20)
+            except:
+                print("can not split any further")
+                break
+            path_n = []
+            # IsExit = True
+
+            all_dist = []
+
+            IsExit = True
+
+            for rgn in final_rgns:
+    
+                path_1, dist1 = get_optimal_Cpp(rgn, bs_list1[0], dtt)
+
+                path_n.append(path_1)
+
+                all_dist.append(dist1)
+
+                if dist1 > th_dist:
+                    print(f"The dist = {dist1}")
+                    IsExit = False
+
+                    break
+                else:
+                    IsExit = IsExit and True
+            print(f"NUM_DRONES = {NUM_DRONES}, Is cretiria met: {IsExit}, all_dist = {all_dist}")
+            if IsExit:
+                opt_path = path_n
+                break
+
+
+            NUM_DRONES = NUM_DRONES + 1
+    else:
+        path_n.append(path_0)
+        path_n = [pth for pth in path_n]
+        return path_n, None
+
+
+            
+    path_n = [inv_pts(pth) for pth in path_n]
+
+    # print('path inp', path_n)
+    for pth in path_n:
+        print(f"path - {len(pth)}")
+    bs_list = inv_pts(bs_list1)
+
+    try:
+
+        # print(f"bs_list = {bs_list}")
+
+    
+
+        j_opt_lst = get_nearPath(path_n, bs_list)
+        print(j_opt_lst)
+    except Exception as e:
+        print(e)
+        path_n = [inv_pts(pth) for pth in path_n]
+
+        return path_n, None
+    if j_opt_lst == None:
+        path_n = [inv_pts(pth) for pth in path_n]
+
+        return path_n, None
+      
+
+    paths_f = []
+    for i, path in enumerate(path_n):
+        pth = [bs_list[j_opt_lst[i]]] + path + [bs_list[j_opt_lst[i]]] 
+        paths_f.append(pth)   
+    path_final = [inv_pts(pth) for pth in paths_f]
+
+    # path_final = [pth for pth in paths_f]
+
+
+    # print(path_final)
+
+    # j_opt_lst = None
+
+    # path_final = path_n
+
+    print(f"Number of paths = {len(path_final)}")
+    return path_final, j_opt_lst
+
+
+
+
+
+def get_path_mlti_area(polys, angle, dtt, nfzs, bs):
+
+    """
+    polys: long, lat
+    bs: lat, long
+    return path: lat, long
+    """
+
+    NUM_AREA = len(polys)
+    # nfzs = [nfz3]
+
+
+    print(f"----->> {dtt}")
+
+    data, angle = path_plan_multi_opt_ent_3(polys, nfzs, angle, dtt, bs, NUM_AREA, 1)
+
+
+    # data, angle = path_plan_multi_opt_ent_3(gj, angle, dtt, bs, NUM_AREA, 1)
+    path_1 = get_nfz_all(inv_paths(nfzs), inv_pts(data), dt1=30, dt2=30)
+    path_n = [[y, x] for x, y in path_1]
+
+    start_x, start_y = [bs[0], bs[1]]
+    path_n_m_l = e.array_gps_to_meters(np.array(path_n), [start_x, start_y]).tolist()
+    path_crr = e.correct_lines(np.array(path_n_m_l), [start_x, start_y]).tolist()
+    path_n_gps = e.array_meters_to_gps(np.array(path_crr), [start_x, start_y]).tolist()
+    return path_n_gps
+
+
+
+
+
+def get_path_for_poly_wraper(poly, nfzs, bs, dtt, isLaunch = True, isCorner = False):
+
+    print("----------------------------")
+
+    # print(poly)
+
+
+    # isCorner = False
+    
+    if isLaunch:
+        isCorner = True
+
+    target_dir = "."
+    lons, lats = zip(*poly)
+    write2csv(poly, os.path.join(target_dir, f"poly.csv"))
+    print(f"bs:{bs}")
+    start_y, start_x = bs[0]
+
+    # target_dir = "/home/senthilkumarl/workspace/grid_planner/EnergyAwareMCPP/build"
+    no_fly_paths = []
+    for i, nfz in enumerate(nfzs):
+        path = os.path.join(target_dir, f"no_fly_zone_{i}.csv")
+        write2csv(nfz, path)
+        no_fly_paths.append(path)
+
+    nfz_size = len(no_fly_paths)
+
+    NUM_DRONES = len(bs)
+    sweeping_step = dtt
+
+    poly_array = np.array(poly)
+    bs_array = np.array(bs)
+
+    # poly_array -> [(long, lat),.....]
+    # start_x ->> lat, start_y ->> long
+    # All no fly files in "lat, long"
+
+    print(f"----->>> {sweeping_step}")
+
+    turn_opt = True
+
+    if turn_opt:
+
+        turns = []
+        lst_s = []
+
+        for i in range(20):
+
+            path_array = e.mCpp(NUM_DRONES,sweeping_step,  poly_array, start_x, start_y, "./config.yaml", no_fly_paths)
+
+            lst = path_array.tolist()
+            lst_s.append(lst)
+            turns.append(len(lst))
+        turns_arr = np.array(turns)
+
+        ii = np.argmin(turns_arr)
+        lst = lst_s[ii]
+
+    else:
+        path_array = e.mCpp(NUM_DRONES,sweeping_step,  poly_array, start_x, start_y, "./config.yaml", no_fly_paths)
+
+        lst = path_array.tolist()
+
+
+        
+    
+
+    inx = []
+    xx = list(zip(*lst))[0]
+    for i, x in enumerate(xx):
+        if x == 0.0:
+            inx.append(i)
+
+    paths = []
+    for i in range(len(inx)-1):
+        paths.append(lst[inx[i]+1:inx[i+1]])
+
+    paths.append(lst[inx[-1]+1:])
+
+
+
+
+
+
+
+    # paths = []
+    for i in range(NUM_DRONES):
+        fpath_i = os.path.join(target_dir, f"path_{i}.csv")
+        if os.path.exists(fpath_i):
+            print("path file exists")
+        else:
+            print("Path creation failed in wraper")
+            # return [], None
+
+
+        # path = get_list_from_csv(fpath_i)
+    paths_f = []
+    for path in paths:
+        if not isLaunch:
+            if isCorner:
+                paths_f.append(path[1:-1])
+            else:
+                print("corner removed")
+                paths_f.append(path[2:-2])
+        else:
+            if isCorner:
+                paths_f.append(path[1:-1])
+            else:
+
+                paths_f.append(path)
+
+
+    if isLaunch:
+        path_n = [inv_pts(pth) for pth in paths]
+        return path_n, None
+
+    path_n = [pth for pth in paths_f]
+
+    # print('path inp:::', path_n[0][0])
+    bs_list = inv_pts(bs)
+
+    
+
+    j_opt_lst = get_nearPath(path_n, bs_list)
+
+    paths_f = []
+
+    for i, path in enumerate(path_n):
+        pth = [bs_list[j_opt_lst[i]]] + path + [bs_list[j_opt_lst[i]]] 
+        print(f"No.of turns = {len(path)-1}")
+        paths_f.append(pth)   
+    path_final = [inv_pts(pth) for pth in paths_f]
+
+    # path_final = [pth for pth in paths_f]
+
+    for pth in path_final:
+        print(f"dist--->{dist_est(pth).sum()}")
+
+
+    # print(path_final)
+
+    # j_opt_lst = None
+
+    # path_final = path_n
+
+    print(f"Number of paths= {len(path_final)}")
+    return path_final, j_opt_lst
+
+
+
+
+
+def get_path_for_poly_udp(poly, nfzs, bs, dtt):
+    isCorner = False
+    target_dir = "."
+    lons, lats = zip(*poly)
+    write2csv(poly, os.path.join(target_dir, f"poly.csv"))
+    print(f"bs:{bs}")
+    start_y, start_x = bs[0]
+
+    # target_dir = "/home/senthilkumarl/workspace/grid_planner/EnergyAwareMCPP/build"
+    no_fly_paths = []
+    for i, nfz in enumerate(nfzs):
+        path = os.path.join(target_dir, f"no_fly_zone_{i}.csv")
+        write2csv(nfz, path)
+        no_fly_paths.append(path)
+
+    nfz_size = len(no_fly_paths)
+
+    NUM_DRONES = len(bs)
+    sweeping_step = 5
+
+    lats_str = [str(lat) for lat in lats]
+    lats_str = ["lats"] + lats_str + ["endlat"]
+
+    lons_str = [str(lon) for lon in lons]
+    lons_str = ["lons"] + lons_str + ["endlon"]
+
+    start_pos = [str(start_x), str(start_y), str(NUM_DRONES), str(sweeping_step), str(len(no_fly_paths))] #["49.362348212496755", "14.261290785325457", str(NUM_DRONES), str(sweeping_step)]
+    # start_pos = start_pos + nfz_size + all_nfz_lats + all_nfz_lons
+    start_pos = start_pos + no_fly_paths #+ nfz_size
+
+    start_pos = ["start_pos"] + start_pos + ["endStartPos"]
+
+    fpath_i = os.path.join(target_dir, f"error")
+    if os.path.exists(fpath_i):
+        os.remove(fpath_i)
+
+
+    for i in range(NUM_DRONES):
+        fpath_i = os.path.join(target_dir, f"path_{i}.csv")
+
+
+        if os.path.exists(fpath_i):
+            os.remove(fpath_i)
+
+
+
+    send_list2udp(lats_str)
+    send_list2udp(lons_str)
+    send_list2udp(start_pos)
+
+    send_str2udp("connClose")
+
+    # fpath_i = os.path.join(target_dir, f"error")
+    # if os.path.exists(fpath_i):
+    #     print("path creation failed")
+    #     os.remove(fpath_i)
+
+    #     return [], None
+
+
+    for ii in range(10):
+        fpath_i = os.path.join(target_dir, f"path_0.csv")
+        if os.path.exists(fpath_i):
+            print("Path created")
+            break
+        time.sleep(1)
+
+    fpath_i = os.path.join(target_dir, f"error")
+    if os.path.exists(fpath_i):
+        print("path creation failed")
+        os.remove(fpath_i)
+
+        return [], None
+
+
+    paths = []
+    for i in range(NUM_DRONES):
+        fpath_i = os.path.join(target_dir, f"path_{i}.csv")
+        if os.path.exists(fpath_i):
+            print("path file exists")
+        else:
+            print("Path creation failed")
+            # return [], None
+
+
+        path = get_list_from_csv(fpath_i)
+        if isCorner:
+            paths.append(path[1:-1])
+        else:
+            paths.append(path[2:-2])
+
+
+
+    path_n = [inv_pts(pth) for pth in paths]
+    # print(path_n)
+    bs_list = bs #inv_pts(bs)
+
+    j_opt_lst = get_nearPath(path_n, bs_list)
+
+    paths_f = []
+    for i, path in enumerate(path_n):
+        pth = [bs_list[j_opt_lst[i]]] + path + [bs_list[j_opt_lst[i]]] 
+        paths_f.append(pth)   
+    # path_final = [inv_pts(pth) for pth in paths_f]
+
+    path_final = [pth for pth in paths_f]
+
+
+    # print(path_final)
+
+    # j_opt_lst = None
+
+    # path_final = path_n
+
+    print(f"Number of paths= {len(path_final)}")
+    return path_final, j_opt_lst
+
+
+
+def get_path_for_poly(poly, nfzs, bs, dtt):
+
+    print("Launching points")
+
+    print(bs)
+
+    poly_inv = inv_pts(poly)
+
+    lines = []
+    for pl in poly_inv:
+        # print(f"{pl[0]}, {pl[1]}")
+        lines.append(f"{pl[0]}, {pl[1]}\n")
+
+    with open('poly.csv', 'w') as f:
+        f.writelines(lines)
+
+    number_of_drones = len(bs)
+
+    print("coverage_mission_planner")
+
+    from subprocess import PIPE, Popen
+    input_file = "config2.yaml"
+    process = Popen(['./coverage_mission_planner', input_file], stdout=PIPE, stderr=PIPE)
+    result = process.communicate()
+    print(result[0].decode('utf-8'))    
+
+    paths = []
+    for i in range(number_of_drones):
+        path = get_list_from_csv(f"path_{i}.csv")
+        paths.append(path)
+
+
+
+    path_n = [inv_pts(pth) for pth in paths]
+    # bs_list = inv_pts(bs)
+
+    # j_opt_lst = get_nearPath(path_n, bs_list)
+
+    # paths_f = []
+    # for i, path in enumerate(path_n):
+    #     pth = [bs_list[j_opt_lst[i]]] + path + [bs_list[j_opt_lst[i]]] 
+    #     paths_f.append(pth)   
+    # path_final = [inv_pts(pth) for pth in paths_f]
+
+    j_opt_lst = None
+
+    path_final = path_n
+
+    print(f"Number of paths= {len(paths)}")
+
+    # -----------------ploting-----------------------------
+    isplot = False
+
+    if isplot:
+
+        c = ['r', 'b', 'g', 'y','m', 'c', 'k', 'w']
+        i = 0
+        for path in path_final:
+            draw_poly(path, f'{c[i]}')
+            print(path[0])
+            draw_poly([path[0]], "*")
+
+            i = i + 1
+
+        draw_poly(poly)
+
+        for nfz in nfzs:
+            draw_poly(nfz, "--m")
+
+        draw_poly(bs, "*")
+        plt.show()
+    return path_final, j_opt_lst
+
+
+
+
+@app.get("/")
+def read_root():
+    return {"message": "Path planning api"}
+
+# @app.get("/items/{item_id}")
+# def read_item(item_id: int, q: str = None):
+#     return {"item_id": item_id, "query": q}
+
+
+@app.get('/api/v3/single_drone_non_opt')
+def single_drone_non_opt(GSD: float, polys: list, poly: list, bs: list, angle: float, dtt: float, nfzs: list):
+    """
+    Input Queries:
+        GSD: ground sampling distance
+        polys: polygons if multiple areas
+        poly: polygon
+        bs: base station
+        angle: angle of the path
+        dtt: distance between flight lines
+        nfzs: no fly zones
+    Output:
+        path_n: path
+        final_rgns: final regions
+        all_dist: all distances
+        message: message
+    Description:
+        This function is used to calculate the path for a single drone
+        It takes the input from the user and calculates the path using the cpp algorithm
+        It also calculates the distance between the flight lines and the base station
+        It returns the path, final regions, all distances and message
+    """
+    print("----------------single_drone_non_opt------------------")
+    paths_f = []
+    j_opt_lst = []
+
+
+    gj = request.json
+    
+    # gj["GSD"] = 0.002
+
+    print(f'received GSD = {gj["GSD"]}')
+
+    # ts stores the time in seconds
+    ts = time.time()
+    print(f"Reqest received at {ts}")
+
+    is_bs_update = True
+
+    with open(os.path.join("log_data", f'input_{ts}.json'), 'w', encoding='utf-8') as f:
+        json.dump(gj, f, ensure_ascii=False, indent=4)
+
+    if gj['dtt'] == 'null':
+        gj['dtt'] = None 
+        gj['dtt'] = get_dt(gj["GSD"], ht, wt, overlap)
+        dtt = get_dt(gj["GSD"], ht, wt, overlap)
+        print(f'calculated dtt = {dtt}')
+
+
+    
+
+    GSD = 0
+
+    if "dtt" in list(gj.keys()):
+        GSD = gj["GSD"]
+    
+    elif "GSD" in list(gj.keys()):
+        GSD = gj["GSD"]
+
+        gj['dtt'] = get_dt(GSD, ht, wt, overlap)
+    else:
+        if gj['dtt'] == None:
+            return {"path_n": None, "final_rgns": None, "all_dist": None, "message": "No GSD or dtt is given"}
+    
+    poly = []
+    if "polys" in list(gj.keys()):
+        
+        polys = gj["polys"]
+        print(polys)
+
+        if len(polys) == 1:
+            poly =  polys[0] 
+        else:
+            # plnf = get_poly_nfz(polys, gj["nfzs"])
+
+            path_n = get_path_mlti_area(polys, gj["angle"], gj['dtt'], gj["nfzs"],  gj["bs"][0])
+            # print(path_n)
+            return {"path_n": [path_n], "final_rgns": None, "all_dist": None, "message": "Multi area"}
+    else:
+
+
+        poly = gj["poly"] 
+
+    # get_path_rgn_cpp(poly,  angle, cc, distalng, drone_home_pos, nfz_ply)
+
+    bs_list1 = inv_pts(gj["bs"]) #long, lat
+    print("bs_list1", bs_list1)
+
+    is_bs_update = False
+
+    if is_bs_update:
+
+
+        bountry = get_bnd_pts(poly, 10)
+        # print("bountry", bountry)
+        # draw_poly(bs_list1, "*")
+        # draw_poly(poly)
+        # draw_poly(bountry, ".y")
+        bs_list = []
+        for b in bs_list1:
+            nb = get_nearest_pt_in_poly(b, bountry)
+            # print(nb)
+            bountry.remove(nb)
+
+            tracepts = get_bnd_pts([b, nb], 10)
+
+        
+            bs_list.append(tracepts[-2])
+        bs_list1 = bs_list.copy()
+        # print("bs_list", bs_list)
+
+        # draw_poly([nb], ".g")
+    else:
+        bs_list = bs_list1.copy()
+
+    
+
+
+
+    paths_f, j_opt_lst = get_path_for_poly_wraper(poly, [], [bs_list1[0]], 5, isLaunch=False, isCorner=False)
+    start_x, start_y = bs_list1[0]
+    bountry = get_bnd_pts(paths_f[0][1:-1], 10)
+    NN  = len(bountry)
+    MM = int(NN/len(bs_list1)) 
+    print(f"MM = {NN}")
+
+    # print(paths_f)
+    path_final_inv = inv_pts(paths_f[0])
+
+    path_ff = []
+    for kk in range(len(bs_list1)):
+        # print(f"{kk*MM}, {(kk+1)*MM}")
+        k1, k2 = int(kk*MM), int((kk+1)*MM)
+        # print(bountry[k1:k2])
+        path_crr = e.correct_lines(np.array(inv_pts(bountry[k1:k2])), [start_x, start_y]).tolist()
+
+        path_ff.append(path_crr)
+
+
+    path_ff_inv = inv_paths(path_ff)
+    j_opt_lst = get_nearPath(path_ff_inv, inv_pts(bs_list1))
+    # print(j_opt_lst, bs_list1)
+    bs_list1 = inv_pts(bs_list1)
+
+    is_bs_update = True
+    paths_f = path_ff.copy()
+    if is_bs_update:
+        if not (j_opt_lst == None):
+
+            path_final = [pth for pth in path_ff] #long, lat
+
+            path_n = []
+            for i, path in enumerate(path_final):
+                pth = [bs_list1[j_opt_lst[i]]] + path + [bs_list1[j_opt_lst[i]]] 
+                path_n.append(pth)   
+            paths_f = path_n.copy()
+
+
+    for pth in paths_f:
+        print(f"dist--->{dist_est(pth).sum()}")
+
+
+    # out: path-> lon, lat
+
+    
+    return {"path_n": paths_f, "final_rgns": None, "all_dist": None, "message": "Multi area"}
+
+
+
+@app.route('/api/v3/multi_drone_non_opt1', methods=['GET', 'POST'])
+def multi_drone_area_split_non_opt(GSD: float, polys: list, poly: list, bs: list, angle: float, dtt: float, nfzs: list, th_dist: float, Isopt: bool):
+    """
+    multi_drone_area_split_non_opt: This function handles the request for non-optimized multi-drone area splitting.
+    It processes the input JSON, calculates the necessary parameters, and returns the paths for each drone.
+    It also logs the input and output data to JSON files for debugging purposes.
+    It uses the `get_path_for_poly` function to compute the paths based on the provided polygon and drone base station coordinates.
+    It returns a JSON response containing the paths, final regions, all distances, and any messages.
+    It also handles the case where no GSD or dtt is provided, returning an appropriate message.
+    Args:
+        request (flask.Request): The incoming request containing the JSON data
+        gj (dict): The JSON data from the request containing the necessary parameters for path calculation.
+        dtt (float): The distance between drone paths in meters.
+        poly (list): The polygon coordinates defining the area to be covered by the drones.
+        nfzs (list): The no-fly zones that the drones must avoid.
+        bs (list): The base station coordinates for the drones.
+        GSD (float): The ground sample distance, which is used to calculate the dtt if not provided.
+        th_dist (float): The threshold distance for splitting the area into multiple regions.
+
+    Returns:
+        _type_: _description_
+    1. path_n (list): The calculated paths for each drone in the format [[lat, lon], ...].
+    2. final_rgns (list): The final regions after area splitting, if applicable.
+    3. all_dist (list): The distances for each path, if applicable.
+    4. drone_list (list): The list of drone indices corresponding to the paths.
+    5. message (str): A message indicating the status of the request, such as "No GSD or dtt is given" if applicable.
+    6. status_code (int): The HTTP status code for the response, default is 200 (OK).
+    """
+    print("----------------------------------")
+
+    gj = request.json
+    # ts stores the time in seconds
+    ts = time.time()
+    print(f"Reqest received at {ts}")
+
+    with open(os.path.join("log_data", f'input_{ts}.json'), 'w', encoding='utf-8') as f:
+        json.dump(gj, f, ensure_ascii=False, indent=4)
+
+    if gj['dtt'] == 'null':
+        gj['dtt'] = None 
+        # gj['dtt'] = get_dt(0.01, ht, wt, overlap)
+
+    
+
+    GSD = 0
+    
+    if "GSD" in list(gj.keys()):
+        # print('---')
+        GSD = gj["GSD"]
+        gj['dtt'] = get_dt(GSD, ht, wt, overlap)
+    else:
+        if gj['dtt'] == None:
+            return {"path_n": None, "final_rgns": None, "all_dist": None, "message": "No GSD or dtt is given"}
+
+    poly = gj["poly"] 
+    nfzs = gj["nfzs"] 
+    gj["Isopt"] = False
+
+    print(f"min distlong = {dist_est(poly)}")
+    
+    th_dist = gj["th_dist"] 
+
+    # print(f"th_dist = {th_dist}")
+    angle = gj["angle"] 
+
+    dtt = gj["dtt"] 
+
+    bs_list = inv_pts(gj["bs"]) 
+
+    # write_config(gj["bs"])
+
+    # print("--------------", bs_list[0])
+
+
+    Isopt = gj["Isopt"] 
+
+    incAngle = gj["incAngle"] 
+    rgn_sp = gj["rgn_sp"]
+
+    incDist = gj["incDist"] 
+
+    MAX_DRONES = gj["MAX_DRONES"] 
+
+    dt1 = gj["dt1"] 
+
+    dt2 = gj["dt2"] 
+    all_dist = None
+
+    env = get_envelope(poly)
+    x1, x2, y1, y2 = env
+    lat = y1#12.506241332885836
+    lon = x1#77.72919710343342
+    p1 = (x1, y1)
+    p2 = (x2, y2)
+
+    cs = get_dist(p1, p2)
+    msg = "None"
+
+    if dtt > cs/2:
+        print("dtt is very large")
+        msg = f"cs = {cs}, dtt = {dtt} is very large"
+        return {"path_n": [], "final_rgns": [], "all_dist": all_dist, "message": msg}
+    
+    print("----")
+    # print(f"distlong={dtt}")
+
+    now = time.time()
+    # try:
+    print(">>>>>>>>>>>>>>>",poly)
+    final_rgns = area_split(poly, len(bs_list), 10)
+
+    print("----",final_rgns[0][0])
+
+    paths_f = []
+    for rgn in final_rgns:
+
+        print(rgn)
+
+        pth, j_opt_lst = get_path_for_poly(rgn, nfzs, [bs_list[0]], 4)
+        paths_f.append(pth[0])
+    print(f"no.paths = {len(paths_f)}")
+
+    # except:
+    #     print(f"Failed to calculate path")
+    #     return {"path_n": [], "final_rgns": None, "all_dist": [], "drone_list": None, "message": None}
+
+    later = time.time()
+    difference = int(later - now)
+    print(f"Total time = {difference} sec")
+
+    # print(paths_f)
+
+    data = {"path_n": paths_f, "final_rgns": None, "all_dist": all_dist, "drone_list": j_opt_lst, "message": msg}
+
+    with open(os.path.join("log_data", f'output_{ts}.json'), 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+
+    paths_e = [inv_pts(pth) for pth in paths_f]
+    
+    return {"path_n": paths_e, "final_rgns": None, "all_dist": None, "drone_list": j_opt_lst, "message": msg}
+
+
+
+@app.get('/api/v3/multi_drone_non_opt')
+def multi_drone_non_opt(GSD: float, polys: list, poly: list, bs: list, angle: float, dtt: float, nfzs: list, th_dist: float, Isopt: bool):
+    """
+    Input:
+        GSD: ground sampling distance
+        polys: polygons if multiple areas
+        poly: polygon
+        bs: base station
+        angle: angle of the path
+        dtt: distance between flight lines
+        nfzs: no fly zones
+        th_dist: threshold distance
+        Isopt: is optimized
+    Output:
+        path_n: path
+        final_rgns: final regions
+        all_dist: all distances
+        message: message
+    Description:
+        This function is used to calculate the path for multiple drones
+        It takes the input from the user and calculates the path using the cpp algorithm
+        It also calculates the distance between the flight lines and the base station
+        It returns the path, final regions, all distances and message
+    """
+    print("----------------multi_drone_non_opt updated------------------")
+
+
+
+    paths_f = []
+    j_opt_lst = []
+
+    gj["GSD"] = GSD
+    # gj["poly"] = poly
+    gj["polys"] = polys 
+    gj["bs"] = bs
+    gj["angle"] = angle
+    gj["dtt"] = dtt
+    gj["nfzs"] = nfzs
+    gj["th_dist"] = th_dist
+    gj["Isopt"] = Isopt
+    
+    # gj["MAX_DRONES"] = 1        
+
+    # gj = request.json
+    # gj["GSD"] = 0.002
+
+    print(f'received GSD = {gj["GSD"]}')
+
+    # ts stores the time in seconds
+    ts = time.time()
+    print(f"Reqest received at {ts}")
+
+    is_bs_update = False
+
+    with open(os.path.join("log_data", f'input_{ts}.json'), 'w', encoding='utf-8') as f:
+        json.dump(gj, f, ensure_ascii=False, indent=4)
+
+    if gj['dtt'] == 'null':
+        gj['dtt'] = None 
+        gj['dtt'] = get_dt(gj["GSD"], ht, wt, overlap)
+        dtt = get_dt(gj["GSD"], ht, wt, overlap)
+        print(f'calculated dtt = {dtt}')
+
+
+    
+
+    GSD = 0
+
+    if "dtt" in list(gj.keys()):
+        GSD = gj["GSD"]
+    
+    elif "GSD" in list(gj.keys()):
+        GSD = gj["GSD"]
+
+        gj['dtt'] = get_dt(GSD, ht, wt, overlap)
+    else:
+        if gj['dtt'] == None:
+            return {"path_n": None, "final_rgns": None, "all_dist": None, "message": "No GSD or dtt is given"}
+    
+    poly = []
+    if "polys" in list(gj.keys()):
+        
+        polys = gj["polys"]
+        print(polys)
+
+        if len(polys) == 1:
+            poly =  polys[0] 
+        else:
+            # plnf = get_poly_nfz(polys, gj["nfzs"])
+
+            path_n = get_path_mlti_area(polys, gj["angle"], gj['dtt'], gj["nfzs"],  gj["bs"][0])
+            # print(path_n)
+            return {"path_n": [path_n], "final_rgns": None, "all_dist": None, "message": "Multi area"}
+
+    else:
+
+
+        poly = gj["poly"] 
+
+    polys = [poly]
+
+    plnf = get_poly_nfz(polys, gj["nfzs"])
+
+    nfz_extrn = get_extrnl_poly(gj["nfzs"], polys)
+
+
+
+    nfzs = plnf['0']#gj["nfzs"] 
+    gj["Isopt"] = False
+
+    print(f"min distlong = {dist_est(poly)}")
+    
+    th_dist = gj["th_dist"] 
+
+    # print(f"th_dist = {th_dist}")
+    angle = gj["angle"] 
+
+    dtt = gj["dtt"] 
+    dtt = 4
+    print(f"received dtt ===> {dtt}")
+
+    bs_list1 = inv_pts(gj["bs"]) #long, lat
+    print("bs_list1", bs_list1)
+
+
+    if is_bs_update:
+
+
+        bountry = get_bnd_pts(poly, 10)
+        # print("bountry", bountry)
+        # draw_poly(bs_list1, "*")
+        # draw_poly(poly)
+        # draw_poly(bountry, ".y")
+        bs_list = []
+        for b in bs_list1:
+            nb = get_nearest_pt_in_poly(b, bountry)
+            # print(nb)
+            bountry.remove(nb)
+            tracepts = get_bnd_pts([b, nb], 10)
+
+        
+            bs_list.append(tracepts[-2])
+
+        
+            # bs_list.append(nb)
+        # print("bs_list", bs_list)
+
+        # draw_poly([nb], ".g")
+    else:
+        bs_list = bs_list1.copy()
+
+    # write_config(gj["bs"])
+
+    # print("--------------", bs_list[0])
+
+
+    Isopt = gj["Isopt"] 
+
+    incAngle = gj["incAngle"] 
+    rgn_sp = gj["rgn_sp"]
+
+    incDist = gj["incDist"] 
+
+    th_dist = gj["th_dist"]
+
+    MAX_DRONES = gj["MAX_DRONES"] 
+
+    dt1 = gj["dt1"] 
+
+    dt2 = gj["dt2"] 
+    all_dist = None
+
+    env = get_envelope(poly)
+    x1, x2, y1, y2 = env
+    lat = y1#12.506241332885836
+    lon = x1#77.72919710343342
+    p1 = (x1, y1)
+    p2 = (x2, y2)
+
+    cs = get_dist(p1, p2)
+    msg = "None"
+
+    if dtt > cs/2:
+        print("dtt is very large")
+        msg = f"cs = {cs}, dtt = {dtt} is very large"
+        return {"path_n": [], "final_rgns": [], "all_dist": all_dist, "message": msg}
+    
+    print("----")
+    # print(f"distlong={dtt}")
+
+    num_drones_calc = False
+
+    now = time.time()
+    # paths_f, j_opt_lst = get_path_for_poly_udp(poly, nfzs, bs_list, 4)
+    # dtt = 3
+    if num_drones_calc:
+        print("Calculate number of drones")
+        for jj in range(1, len(bs_list)):
+            paths_f, j_opt_lst = get_path_for_poly_wraper(poly, nfzs, bs_list[:jj], dtt, isLaunch=False, isCorner=False)
+
+
+
+            paths_e = [inv_pts(pth) for pth in paths_f]
+
+            const_sat = True
+            for pth in paths_e:
+                dd = dist_est(pth).sum()
+
+                print(f"The distance of drones = {dd}")
+
+                if dd < th_dist:
+                    const_sat = const_sat and True
+                else:
+                    const_sat = const_sat and False
+                
+
+            print(f"{jj} => is constaraint satisfied: {const_sat}")
+
+            if const_sat:
+                break
+
+
+
+
+
+    else:
+        print("Path for all drones")
+        paths_f, j_opt_lst = get_path_for_poly_wraper(poly, nfzs, bs_list, dtt, isLaunch=False, isCorner=False)
+    print(f'received GSD = {gj["GSD"]}')
+
+    print(f"received dtt ===> {dtt}")
+
+    # print(paths_f) #long, lat
+    tmp = []
+    for pth in paths_f:
+        path_1 = get_nfz_all(inv_paths(nfz_extrn + nfzs), inv_pts(pth), dt1=30, dt2=30)
+        tmp.append(inv_pts(path_1))
+    paths_f = tmp.copy()
+
+
+    if is_bs_update:
+        if not (j_opt_lst == None):
+
+            path_final = [pth for pth in paths_f] #long, lat
+
+            path_n = []
+            for i, path in enumerate(path_final):
+                pth = [bs_list1[j_opt_lst[i]]] + path + [bs_list1[j_opt_lst[i]]] 
+                path_n.append(pth)   
+            paths_f = path_n.copy()
+
+
+    # try:
+
+    #     pass
+    
+    #     # paths_f, j_opt_lst = get_path_for_poly(poly, nfzs, bs_list, 4)
+
+
+    # except:
+    #     print(f"Failed to calculate path")
+    #     return {"path_n": [], "final_rgns": None, "all_dist": [], "drone_list": None, "message": None}
+
+    later = time.time()
+    difference = int(later - now)
+    print(f"Total time = {difference} sec")
+
+    # print(paths_f)
+    # paths_f : long, lat
+
+
+    paths_e = [inv_pts(pth) for pth in paths_f]
+    all_dist = []
+    for k, pth in enumerate(paths_e):
+        # print(pth[0])
+        all_dist.append(dist_est(inv_pts(pth)).sum())
+        # print("-----------------------------------------------------------------")
+        # print("-----------------------------------------------------------------")
+        print("*****************************************************************")
+
+        if dist_est(inv_pts(pth)).sum() > th_dist:
+            print(f"Area can not be covered with existing number of drones with threshold {th_dist}")
+            # paths_e[k] = []
+        else:
+            print(f"Area covered sucessfully")
+        # print("-----------------------------------------------------------------")
+        # print("-----------------------------------------------------------------")
+        print("*****************************************************************")
+
+
+        print(f"dist-->{dist_est(inv_pts(pth)).sum()}")
+
+    data = {"path_n": paths_e, "final_rgns": None, "all_dist": all_dist, "drone_list": j_opt_lst, "message": msg}
+    # data -> path_n long, lat
+
+    with open(os.path.join("log_data", f'output_{ts}.json'), 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+
+    
+    return {"path_n": paths_e, "final_rgns": None, "all_dist": None, "drone_list": j_opt_lst, "message": msg}
+
