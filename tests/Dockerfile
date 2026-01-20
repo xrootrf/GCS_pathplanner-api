@@ -1,5 +1,5 @@
 # FROM nvidia/cuda
-FROM ubuntu:22.04
+FROM ubuntu:20.04
 # FROM osgeo/gdal
 
 RUN apt-get update && apt-get install -y
